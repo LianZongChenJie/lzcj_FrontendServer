@@ -53,6 +53,7 @@ import { generateUUID } from '@/utils'
 import { propTypes } from '@/utils/propTypes'
 import { createImageViewer } from '@/components/ImageViewer'
 import { useUpload } from '@/components/UploadFile/src/useUpload'
+import { compressImageToFile } from '@/utils/imageCompress'
 
 defineOptions({ name: 'UploadImg' })
 
@@ -75,6 +76,8 @@ const props = defineProps({
   disabled: propTypes.bool.def(false), // 是否禁用上传组件 ==> 非必传（默认为 false）
   fileSize: propTypes.number.def(5), // 图片大小限制 ==> 非必传（默认为 5M）
   fileType: propTypes.array.def(['image/jpeg', 'image/png', 'image/gif']), // 图片类型限制 ==> 非必传（默认为 ["image/jpeg", "image/png", "image/gif"]）
+  compressMaxEdge: propTypes.number.def(1920), // 上传前压缩：最长边像素上限 ==> 非必传（默认为 1920，传 0 关闭压缩）
+  compressQuality: propTypes.number.def(0.85), // 上传前压缩：jpeg 质量（0~1） ==> 非必传（默认为 0.85）
   height: propTypes.string.def('150px'), // 组件高度 ==> 非必传（默认为 150px）
   width: propTypes.string.def('150px'), // 组件宽度 ==> 非必传（默认为 150px）
   borderradius: propTypes.string.def('8px'), // 组件边框圆角 ==> 非必传（默认为 8px）
@@ -114,13 +117,32 @@ const editImg = () => {
   dom && dom.dispatchEvent(new MouseEvent('click'))
 }
 
-const beforeUpload: UploadProps['beforeUpload'] = (rawFile) => {
-  const imgSize = rawFile.size / 1024 / 1024 < props.fileSize
+const beforeUpload: UploadProps['beforeUpload'] = async (rawFile) => {
   const imgType = props.fileType
-  if (!imgType.includes(rawFile.type as FileTypes))
+  if (!imgType.includes(rawFile.type as FileTypes)) {
     message.notifyWarning('上传图片不符合所需的格式！')
-  if (!imgSize) message.notifyWarning(`上传图片大小不能超过 ${props.fileSize}M！`)
-  return imgType.includes(rawFile.type as FileTypes) && imgSize
+    return false
+  }
+  if (rawFile.size / 1024 / 1024 >= props.fileSize) {
+    message.notifyWarning(`上传图片大小不能超过 ${props.fileSize}M！`)
+    return false
+  }
+  // 上传前压缩：减小存储体积与展示端的图片下载体积（gif 动图自动跳过，压缩失败不阻塞上传）
+  if (props.compressMaxEdge > 0) {
+    const compressed = await compressImageToFile(rawFile, {
+      maxEdge: props.compressMaxEdge,
+      quality: props.compressQuality,
+      uid: rawFile.uid
+    })
+    if (compressed) {
+      if (compressed.size / 1024 / 1024 >= props.fileSize) {
+        message.notifyWarning(`上传图片大小不能超过 ${props.fileSize}M！`)
+        return false
+      }
+      return compressed
+    }
+  }
+  return true
 }
 
 // 图片上传成功提示
